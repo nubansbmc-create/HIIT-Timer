@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HIIT Timer</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#141413">
+<meta name="claude:search" content="A 25-minute high-intensity interval training timer. It runs a 5-minute brisk-walk warm-up, eight rounds of 30 seconds jogging and 90 seconds walking, then a 4-minute cool-down, with beeps and vibration at each switch. Dark and light themes; works on a phone.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f5f5f2;--fg:#1c1c1a;--mut:#6b6b66;--card:#fff;--walk:#2a7f62;--jog:#d9480f;--warm:#c58a00;--cool:#3b6fb6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--fg:#f0f0ec;--mut:#9a9a93;--card:#1f1f1d;--walk:#4cc9a0;--jog:#ff7a45;--warm:#f0b429;--cool:#6ea8ff;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141413;--fg:#f0f0ec;--mut:#9a9a93;--card:#1f1f1d;--walk:#4cc9a0;--jog:#ff7a45;--warm:#f0b429;--cool:#6ea8ff;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;justify-content:center}
+main{width:100%;max-width:440px;padding:20px;display:flex;flex-direction:column;gap:16px;justify-content:center}
+.card{background:var(--card);border-radius:24px;padding:28px 20px;text-align:center;border:3px solid var(--c,var(--mut));transition:border-color .3s}
+.phase{font-size:1.3rem;font-weight:700;color:var(--c,var(--fg));letter-spacing:.02em}
+.time{font-size:5.5rem;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1;margin:8px 0}
+.sub{color:var(--mut);font-size:1rem}
+.bar{height:10px;background:var(--bg);border-radius:6px;overflow:hidden;margin-top:18px}
+.bar i{display:block;height:100%;width:0;background:var(--c,var(--mut))}
+.row{display:flex;gap:10px}
+button{flex:1;font:inherit;font-weight:700;font-size:1.1rem;padding:16px;border-radius:16px;border:0;background:var(--fg);color:var(--bg);cursor:pointer}
+button.sec{background:var(--card);color:var(--fg);border:2px solid var(--mut)}
+.opt{display:flex;gap:10px;align-items:center;color:var(--mut);font-size:.95rem;padding:0 6px}
+.total{display:flex;justify-content:space-between;color:var(--mut);font-size:.95rem;padding:0 6px}
+</style>
+</head>
+<body>
+<main>
+  <div class="card" id="card">
+    <div class="phase" id="phase">Ready</div>
+    <div class="time" id="time">5:00</div>
+    <div class="sub" id="sub">25 minutes total</div>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+  <div class="total"><span id="round">Warm-up first</span><span id="left">Left: 25:00</span></div>
+  <div class="row">
+    <button id="go">Start</button>
+    <button id="reset" class="sec">Reset</button>
+  </div>
+  <label class="opt"><input type="checkbox" id="nt" checked> Send alerts to watch (notifications)</label>
+  <label class="opt"><input type="checkbox" id="sc"> Keep screen on</label>
+  <button id="test" class="sec">Send test notification</button>
+</main>
+<script>
+const P=[{n:"Brisk walk · warm up",s:300,k:"warm"}];
+for(let i=1;i<=8;i++){P.push({n:"JOG",s:30,k:"jog",r:i});P.push({n:"Walk",s:90,k:"walk",r:i});}
+P.push({n:"Slow walk · cool down",s:240,k:"cool"});
+const TOTAL=P.reduce((a,p)=>a+p.s,0);
+const col={warm:"var(--warm)",jog:"var(--jog)",walk:"var(--walk)",cool:"var(--cool)"};
+const $=id=>document.getElementById(id);
+let idx=0,remain=P[0].s*1000,end=0,running=false,timer=null,lock=null,ac=null,lastTick=-1,done=false;
+const fmt=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+function beep(freq,dur,when=0){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=freq;o.connect(g);g.connect(ac.destination);const t=ac.currentTime+when;g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.start(t);o.stop(t+dur);}catch(e){}}
+function buzz(p){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
+function alertFor(k){if(k==="jog"){beep(1000,.2);beep(1000,.2,.3);buzz([300,100,300])}else if(k==="done"){beep(700,.3);beep(900,.3,.35);beep(1200,.5,.7);buzz([400,150,400,150,400])}else{beep(500,.4);buzz([500])}}
+function render(){
+  const p=P[idx],ms=Math.max(0,running?end-Date.now():remain);
+  const c=col[p.k];$("card").style.setProperty("--c",c);
+  $("phase").textContent=p.n;$("time").textContent=fmt(Math.ceil(ms/1000));
+  $("sub").textContent=p.k==="jog"?"Run at a hard but steady effort":p.k==="walk"?"Recover, keep moving":p.k==="warm"?"Get the legs and heart rate up":"Slow it down, breathe";
+  $("bar").style.width=(100*(1-ms/(p.s*1000)))+"%";
+  $("round").textContent=p.r?"Round "+p.r+" of 8":(idx===0?"Warm-up":"Cool-down");
+  let elapsed=0;for(let i=0;i<idx;i++)elapsed+=P[i].s;elapsed+=p.s-ms/1000;
+  $("left").textContent="Left: "+fmt(Math.ceil(TOTAL-elapsed));
+  const sec=Math.ceil(ms/1000);
+  if(running&&sec<=3&&sec>0&&sec!==lastTick){lastTick=sec;beep(600,.08);}
+}
+let wk=null,ko=null;
+function startTicker(){
+  if(!wk){try{const b=new Blob(["setInterval(()=>postMessage(0),250)"],{type:"text/javascript"});wk=new Worker(URL.createObjectURL(b));wk.onmessage=tick;}catch(e){wk=null;timer=setInterval(tick,250);}}
+  try{if(!ko){ac=ac||new (window.AudioContext||window.webkitAudioContext)();ko=ac.createOscillator();const g=ac.createGain();g.gain.value=0.0001;ko.connect(g);g.connect(ac.destination);ko.start();}}catch(e){}
+}
+function stopTicker(){
+  if(wk){wk.terminate();wk=null;}
+  clearInterval(timer);
+  try{if(ko){ko.stop();ko=null;}}catch(e){}
+}
+async function notify(title,body,force){
+  if(!force&&!$("nt").checked)return;
+  if(!("Notification" in window)||Notification.permission!=="granted")return;
+  try{const reg=await navigator.serviceWorker.ready;
+    reg.showNotification(title,{body,tag:"hiit",renotify:true,vibrate:[300,100,300],silent:false,icon:"icon-192.png",badge:"icon-192.png"});}catch(e){}
+}
+function notifyPhase(p){
+  if(p.k==="warm")notify("WARM UP","Brisk walk · 5 min");
+  else if(p.k==="jog")notify("RUN "+p.r+"/8","Jog · 30 sec");
+  else if(p.k==="walk")notify("WALK "+p.r+"/8","Recover · 90 sec");
+  else notify("COOL DOWN","Slow walk · 4 min");
+}
+function tick(){
+  if(Date.now()>=end){
+    if(idx>=P.length-1){finish();return;}
+    while(Date.now()>=end&&idx<P.length-1){idx++;end+=P[idx].s*1000;}
+    if(Date.now()>=end){finish();return;}
+    lastTick=-1;alertFor(P[idx].k);notifyPhase(P[idx]);
+  }
+  render();
+}
+function finish(){running=false;done=true;stopTicker();alertFor("done");notify("DONE","Workout complete. Great work!");$("phase").textContent="Done! 🎉";$("time").textContent="0:00";$("sub").textContent="Great work. Cool down complete.";$("bar").style.width="100%";$("left").textContent="Left: 0:00";$("go").textContent="Start";releaseLock();}
+async function getLock(){try{if($("sc").checked&&navigator.wakeLock)lock=await navigator.wakeLock.request("screen")}catch(e){}}
+function releaseLock(){try{lock&&lock.release()}catch(e){}lock=null}
+document.addEventListener("visibilitychange",()=>{if(running&&document.visibilityState==="visible")getLock()});
+$("test").onclick=async()=>{
+  if("Notification" in window&&Notification.permission==="default")await Notification.requestPermission();
+  if(!("Notification" in window)||Notification.permission!=="granted"){alert("Notifications are blocked. Allow them for this app in Android settings.");return;}
+  notify("RUN 1/8","Test: your watch should buzz",true);
+};
+$("go").onclick=()=>{
+  if("Notification" in window&&Notification.permission==="default")Notification.requestPermission();
+  if(done){reset();}
+  if(!running){
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume&&ac.resume();
+    if(idx===0&&remain===P[0].s*1000){alertFor("warm");notifyPhase(P[0]);}
+    end=Date.now()+remain;running=true;startTicker();getLock();$("go").textContent="Pause";render();
+  }else{
+    remain=end-Date.now();running=false;stopTicker();releaseLock();$("go").textContent="Resume";render();
+  }
+};
+function reset(){running=false;done=false;stopTicker();releaseLock();idx=0;remain=P[0].s*1000;lastTick=-1;$("go").textContent="Start";render();$("sub").textContent="25 minutes total";}
+$("reset").onclick=reset;
+render();$("sub").textContent="25 minutes total";
+if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(()=>{});}
+</script>
+</body>
+</html>
